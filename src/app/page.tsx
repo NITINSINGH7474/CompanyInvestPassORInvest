@@ -417,13 +417,24 @@ ${report.analysisText}
   };
 
   // Helper to format currency
-  const formatAmount = (val: number | string) => {
+  const formatAmount = (val: number | string | null | undefined) => {
+    if (val === undefined || val === null) return "N/A";
     if (typeof val === "string") return val;
     if (val === 0) return "0";
-    if (Math.abs(val) >= 1e12) return (val / 1e12).toFixed(2) + "T";
-    if (Math.abs(val) >= 1e9) return (val / 1e9).toFixed(2) + "B";
-    if (Math.abs(val) >= 1e6) return (val / 1e6).toFixed(2) + "M";
-    return val.toLocaleString();
+    
+    // Check if it is NaN
+    const num = Number(val);
+    if (Number.isNaN(num)) return "N/A";
+
+    try {
+      const absVal = Math.abs(num);
+      if (absVal >= 1e12) return (num / 1e12).toFixed(2) + "T";
+      if (absVal >= 1e9) return (num / 1e9).toFixed(2) + "B";
+      if (absVal >= 1e6) return (num / 1e6).toFixed(2) + "M";
+      return num.toLocaleString();
+    } catch (e) {
+      return String(val);
+    }
   };
 
   // Render markdown helper (simple subset conversion for analysis output)
