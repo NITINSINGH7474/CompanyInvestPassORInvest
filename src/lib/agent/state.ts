@@ -6,7 +6,7 @@ export interface AgentState {
   profile: string; // "Conservative" | "Growth" | "Aggressive"
   apiKey?: string;
   modelName?: string;
-  provider?: "gemini" | "openai";
+  provider?: "gemini" | "openai" | "groq";
   financialData?: any;
   newsSentiment?: any;
   analysisText?: string;

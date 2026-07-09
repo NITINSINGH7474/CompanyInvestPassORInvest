@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatOpenAI } from "@langchain/openai";
+import { ChatGroq } from "@langchain/groq";
 import { HumanMessage, AIMessage, SystemMessage } from "@langchain/core/messages";
 
 export async function POST(request: Request) {
@@ -34,6 +35,16 @@ export async function POST(request: Request) {
         }
         return new ChatOpenAI({
           model: "gpt-4o-mini",
+          apiKey: key,
+          temperature: 0.3,
+        });
+      } else if (prov === "groq") {
+        const key = process.env.GROQ_API_KEY;
+        if (!key) {
+          throw new Error("Groq API Key is missing in backend environment variables.");
+        }
+        return new ChatGroq({
+          model: "llama-3.3-70b-versatile",
           apiKey: key,
           temperature: 0.3,
         });
@@ -75,25 +86,36 @@ Keep your responses relatively concise and formatted in clean markdown.`;
     ];
 
     let activeProvider = provider;
-    let response;
+    let response: any = null;
+    let attemptedProviders: string[] = [];
 
-    try {
-      const model = getChatModel(activeProvider);
-      response = await model.invoke(langChainMessages);
-    } catch (error: any) {
-      if (checkRateLimit(error)) {
-        console.warn(`Chat API: ${activeProvider} rate limit hit. Switching to fallback.`);
-        const fallbackProvider = activeProvider === "gemini" ? "openai" : "gemini";
-        try {
-          const fallbackModel = getChatModel(fallbackProvider);
-          response = await fallbackModel.invoke(langChainMessages);
-          activeProvider = fallbackProvider; // Update to fallback provider
-        } catch (fallbackError: any) {
-          throw fallbackError;
+    while (attemptedProviders.length < 3) {
+      attemptedProviders.push(activeProvider);
+      try {
+        const model = getChatModel(activeProvider);
+        response = await model.invoke(langChainMessages);
+        break; // success!
+      } catch (error: any) {
+        const isRateLimit = checkRateLimit(error);
+        const isLastAttempt = attemptedProviders.length === 3;
+        
+        if (isRateLimit && !isLastAttempt) {
+          // Circular fallback: gemini -> groq -> openai -> gemini
+          let nextProvider = "gemini";
+          if (activeProvider === "gemini") nextProvider = "groq";
+          else if (activeProvider === "groq") nextProvider = "openai";
+          else nextProvider = "gemini";
+
+          console.warn(`Chat API: ${activeProvider} rate limit hit. Switching to fallback provider: ${nextProvider}`);
+          activeProvider = nextProvider;
+          continue;
         }
-      } else {
         throw error;
       }
+    }
+
+    if (!response) {
+      throw new Error("Failed to get response from any AI provider.");
     }
 
     return NextResponse.json({

@@ -70,7 +70,7 @@ interface ReportResult {
   reasoning: string;
   confidenceScore: number;
   targetPrice?: string;
-  provider?: "gemini" | "openai";
+  provider?: "gemini" | "openai" | "groq";
   logs?: string[];
 }
 
@@ -116,7 +116,7 @@ export default function Home() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [selectedModel, setSelectedModel] = useState("gemini-2.5-flash");
-  const [aiProvider, setAiProvider] = useState<"gemini" | "openai">("gemini");
+  const [aiProvider, setAiProvider] = useState<"gemini" | "openai" | "groq">("gemini");
 
   // Agent Steps Logs
   const [activeStep, setActiveStep] = useState(-1);
@@ -650,11 +650,12 @@ ${report.analysisText}
             <select
               className="profile-select"
               value={aiProvider}
-              onChange={e => setAiProvider(e.target.value as "gemini" | "openai")}
+              onChange={e => setAiProvider(e.target.value as "gemini" | "openai" | "groq")}
               disabled={loading}
               style={{ minWidth: "120px" }}
             >
               <option value="gemini">✨ Gemini</option>
+              <option value="groq">⚡ Groq (Llama 3)</option>
               <option value="openai">🤖 OpenAI</option>
             </select>
 

@@ -4,6 +4,7 @@ import YahooFinance from "yahoo-finance2";
 const yahooFinance = new YahooFinance();
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatOpenAI } from "@langchain/openai";
+import { ChatGroq } from "@langchain/groq";
 
 try {
   (yahooFinance as any).suppressNotices?.(['yahooFinance.suppressNotices']);
@@ -20,6 +21,16 @@ function getModelByProvider(provider: string, state: typeof AgentStateAnnotation
     }
     return new ChatOpenAI({
       model: "gpt-4o-mini", // Cost-effective and highly capable default OpenAI model
+      apiKey: apiKey,
+      temperature: 0.1,
+    });
+  } else if (provider === "groq") {
+    const apiKey = process.env.GROQ_API_KEY;
+    if (!apiKey) {
+      throw new Error("Groq API Key is missing in backend environment variables (GROQ_API_KEY).");
+    }
+    return new ChatGroq({
+      model: "llama-3.3-70b-versatile", // Fast, accurate Groq model
       apiKey: apiKey,
       temperature: 0.1,
     });
@@ -40,13 +51,14 @@ function getModelByProvider(provider: string, state: typeof AgentStateAnnotation
   }
 }
 
-// Helper to invoke LLM with auto-fallback to the other provider on rate limits (429)
+// Helper to invoke LLM with circular fallback to other providers on rate limits (429)
 async function invokeWithFallback(
   state: typeof AgentStateAnnotation.State,
   prompt: any,
   logs: string[]
-): Promise<{ response: any; provider: "gemini" | "openai" }> {
-  let currentProvider = (state.provider || "gemini") as "gemini" | "openai";
+): Promise<{ response: any; provider: "gemini" | "openai" | "groq" }> {
+  let attempted: string[] = [];
+  let currentProvider = (state.provider || "gemini") as "gemini" | "openai" | "groq";
 
   const checkRateLimit = (error: any) => {
     const errorStr = String(error?.message || error || "").toLowerCase();
@@ -59,27 +71,36 @@ async function invokeWithFallback(
     );
   };
 
-  try {
-    const model = getModelByProvider(currentProvider, state);
-    const response = await model.invoke(prompt);
-    return { response, provider: currentProvider };
-  } catch (error: any) {
-    if (checkRateLimit(error)) {
-      const fallbackProvider = currentProvider === "gemini" ? "openai" : "gemini";
-      console.warn(`Rate limit hit on ${currentProvider}. Switching to fallback provider: ${fallbackProvider}`);
-      logs.push(`⚠️ Rate Limit hit on ${currentProvider.toUpperCase()} API. Automatically switching to ${fallbackProvider.toUpperCase()}...`);
-      
-      try {
-        const fallbackModel = getModelByProvider(fallbackProvider, state);
-        const response = await fallbackModel.invoke(prompt);
-        return { response, provider: fallbackProvider };
-      } catch (fallbackError: any) {
-        logs.push(`❌ Fallback provider ${fallbackProvider.toUpperCase()} also failed: ${fallbackError.message || fallbackError}`);
-        throw fallbackError;
+  while (attempted.length < 3) {
+    attempted.push(currentProvider);
+    try {
+      const model = getModelByProvider(currentProvider, state);
+      const response = await model.invoke(prompt);
+      return { response, provider: currentProvider };
+    } catch (error: any) {
+      const isRateLimit = checkRateLimit(error);
+      const isLastAttempt = attempted.length === 3;
+
+      if (isRateLimit && !isLastAttempt) {
+        // Circular fallback strategy: gemini -> groq -> openai -> gemini
+        let nextProvider: "gemini" | "openai" | "groq" = "gemini";
+        if (currentProvider === "gemini") nextProvider = "groq";
+        else if (currentProvider === "groq") nextProvider = "openai";
+        else nextProvider = "gemini";
+
+        console.warn(`Rate limit hit on ${currentProvider}. Switching to fallback provider: ${nextProvider}`);
+        logs.push(`⚠️ Rate Limit hit on ${currentProvider.toUpperCase()} API. Automatically switching to ${nextProvider.toUpperCase()}...`);
+        currentProvider = nextProvider;
+        continue;
       }
+      
+      if (isLastAttempt) {
+        logs.push(`❌ All providers (Gemini, Groq, OpenAI) failed to invoke model.`);
+      }
+      throw error;
     }
-    throw error;
   }
+  throw new Error("Failed to invoke LLM after attempting all fallback options.");
 }
 
 // Helper to parse JSON safely, removing markdown code fences
