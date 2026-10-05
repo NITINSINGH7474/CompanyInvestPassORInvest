@@ -148,6 +148,8 @@ Thesis:
  - Valuation is fair but not compelling at current multiple for a Growth mandate
 ```
 
+### appl.com
+
 ### 2. NVIDIA (Aggressive profile)
 ```
 $ npx tsx scripts/test-agent.ts "NVDA" "Aggressive"
