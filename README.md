@@ -1,4 +1,243 @@
-# AegisInvest AI — Investment Research Agent
+<!-- NEW README -->
+
+# AegisInvest AI: Investment Research Agent
+
+Live demo: https://company-invest-pass-or-invest.vercel.app/
+
+## Overview
+
+AegisInvest AI is an AI-powered investment research agent. The user enters a company name or ticker and chooses a risk profile (**Conservative**, **Growth** or **Aggressive**). The agent runs a multi-step research pipeline and produces an investment-committee style recommendation: **INVEST**, **PASS** or **HOLD**.
+
+For a query such as `"Apple"` or `"NVDA"`, the agent:
+
+- Resolves the correct stock ticker
+- Pulls 3 years of financial statements and 12 months of price history
+- Gathers recent news and scores sentiment and impact with an LLM
+- Runs fundamental checks tailored to the chosen risk profile
+- Synthesizes everything into a final decision with a confidence score and thesis points
+
+Results appear in a dark/light themed glassmorphic dashboard with progress logs, an interactive SVG price chart, a news sentiment radar, saved analyses, a downloadable Markdown report and a follow-up chatbot that answers questions about the generated report.
+
+---
+
+## How to Run It
+
+### 1. Install dependencies
+```bash
+npm install
+```
+
+### 2. Configure environment variables
+Create a `.env.local` file in the project root. Only the provider(s) you want to use need a key:
+
+```
+GEMINI_API_KEY=your_gemini_api_key_here
+OPENAI_API_KEY=your_openai_api_key_here
+GROQ_API_KEY=your_groq_api_key_here
+```
+
+- `GEMINI_API_KEY` is used by default. Alternatively, a Gemini key can be pasted in the app's Settings drawer for local testing (it is stored in the browser's `localStorage` and sent with requests, so avoid this on shared or public deployments).
+- `OPENAI_API_KEY` and `GROQ_API_KEY` are read **only** from server environment variables.
+- Never commit `.env.local`.
+
+### 3. Start the dev server
+```bash
+npm run dev
+```
+Open http://localhost:3000.
+
+### 4. Build for production
+```bash
+npm run build
+npm start
+```
+
+### 5. Run via CLI (no browser)
+```bash
+npx tsx scripts/test-agent.ts "Apple" "Growth"
+```
+`tsx` is not listed in `package.json`, so `npx` downloads it on first use.
+
+**Required credentials:** at least one LLM provider key (Gemini, OpenAI or Groq). Financial data and news come from Yahoo Finance through `yahoo-finance2`, which needs no key.
+
+---
+
+## How It Works
+
+### Tech stack
+
+| Technology / Library | Purpose |
+|---|---|
+| Next.js 16 (App Router), React 19 | Full-stack framework: dashboard UI and backend API routes |
+| TypeScript | Typing for state, nodes and API contracts |
+| LangGraph.js and LangChain | State-machine orchestration of the research workflow; unified LLM interface |
+| Google Gemini (`gemini-2.5-flash` default, `gemini-2.5-pro` optional) | Default LLM provider |
+| OpenAI (`gpt-4o-mini`) | Optional LLM provider (chat route) |
+| Groq (`llama-3.3-70b-versatile`) | Optional LLM provider (chat route) |
+| Yahoo Finance (`yahoo-finance2`) | Prices, financial statements and news |
+| Lucide React | Icons |
+| Vanilla CSS | Custom theme in `src/app/globals.css` |
+
+### Agent workflow (LangGraph.js)
+
+The research backend is a `StateGraph` with 5 sequential nodes sharing one state object:
+
+1. **`tickerSearch`**: resolves the free-text query to an official ticker.
+2. **`fetchFinancials`**: retrieves 3 years of income statements, balance sheets and cash flows, plus 12 months of prices.
+3. **`fetchNews`**: gathers recent headlines and asks the LLM to tag sentiment and impact.
+4. **`fundamentalAnalysis`**: risk-profile-specific checks (debt and margins for Conservative, moats for Growth, TAM and growth rate for Aggressive).
+5. **`investmentCommittee`**: a "committee chairman" LLM call reviews all prior state and outputs the decision, confidence score and thesis.
+
+### API routes
+
+Both routes accept and return JSON and use `POST`.
+
+#### `POST /api/research`
+
+Runs the full workflow.
+
+| Request field | Type | Notes |
+|---|---|---|
+| `companyQuery` | string, **required** | Company name or ticker |
+| `profile` | string | Defaults to `"Growth"` |
+| `provider` | string | `"gemini"` (default), `"openai"` or `"groq"` |
+| `apiKey` | string | Optional user-supplied Gemini key |
+| `modelName` | string | Optional model name |
+| `ticker`, `financialData`, `newsSentiment` | any | Optional cached data from a previous run of the same stock (used when re-analysing under a different risk profile) |
+
+Success (200) returns: `ticker`, `financialData`, `newsSentiment`, `analysisText`, `decision`, `reasoning`, `confidenceScore`, `logs`, `provider`.
+Errors: `400` if `companyQuery` is missing or not a string; `500` for any other failure (`{ "error": "..." }`).
+
+#### `POST /api/chat`
+
+Answers follow-up questions about a generated report.
+
+| Request field | Type | Notes |
+|---|---|---|
+| `message` | string, **required** | The user's question |
+| `history` | array of `{ role, content }` | Previous turns |
+| `financialData` | object | The report's data (resent each request) |
+| `analysisText` | string | The report's analysis text |
+| `provider`, `modelName`, `apiKey` | string | Provider selection and optional Gemini key |
+
+Success (200) returns: `content` and `provider` (the provider that actually answered).
+Errors: `400` if `message` is missing or not a string; `500` otherwise.
+
+The chat endpoint is stateless: the frontend resends the report and conversation history on every call. If a provider hits a rate limit (HTTP 429, quota or "too many requests" errors), the route falls back in a circular order **Gemini → Groq → OpenAI → Gemini**, trying up to three providers.
+
+### File structure
+
+```
+src/lib/agent/state.ts        # Agent state schema (AgentState, AgentStateAnnotation)
+src/lib/agent/graph.ts        # Node functions, model setup, compiled LangGraph agentGraph
+src/app/api/research/route.ts # POST /api/research
+src/app/api/chat/route.ts     # POST /api/chat (multi-provider with rate-limit fallback)
+src/app/page.tsx              # Dashboard: search, progress steps, charts, sentiment, chat, settings
+src/app/globals.css           # Dark/light glassmorphic theme
+scripts/test-agent.ts         # CLI entry point for the workflow
+```
+
+### Data flow at a glance
+
+```
+Browser (page.tsx)
+   │  POST /api/research { companyQuery, profile, provider, ... }
+   ▼
+Route handler ──▶ agentGraph.invoke()
+                    tickerSearch ─▶ fetchFinancials ─▶ fetchNews ─▶ fundamentalAnalysis ─▶ investmentCommittee
+                         │                │                │                  │                      │
+                         └─ Yahoo Finance ┘      LLM provider (Gemini / OpenAI / Groq) ─────────────┘
+   ▼
+JSON report ──▶ dashboard, localStorage (saved analyses)
+   │
+   │  POST /api/chat { message, history, financialData, analysisText, ... }
+   ▼
+Chat route ──▶ LLM provider (with rate-limit fallback) ──▶ { content, provider }
+```
+
+---
+
+## Features
+
+- Risk-profile-aware recommendations (INVEST / PASS / HOLD) with confidence score
+- Interactive SVG price chart with hover tooltip
+- News sentiment gauge and per-article impact assessment
+- Follow-up chatbot grounded in the generated report
+- Provider selector: Gemini, Groq (Llama 3) or OpenAI
+- Saved analyses stored in the browser (`localStorage`) and reloadable
+- Re-analysis of the same stock under a different profile reuses cached data
+- Download report as Markdown
+- Dark and light theme toggle
+
+---
+
+## Key Decisions and Trade-offs
+
+- **LangGraph over a single mega-prompt.** Discrete nodes are independently testable and swappable, at the cost of more orchestration code and several sequential LLM calls (higher latency).
+- **Yahoo Finance over a paid data API.** `yahoo-finance2` needs no key and covers statements, prices and news, which kept setup simple. It is an unofficial wrapper over undocumented endpoints, so it is less reliable and less rate-limit-safe than a paid provider.
+- **Multiple LLM providers.** Gemini, Groq and OpenAI can be selected, and the chat route falls back automatically on rate limits. Flash-class models keep latency and cost low for a multi-call pipeline, at the cost of less nuanced reasoning than larger models.
+- **Stateless backend.** No server database. The client keeps reports and resends the context. This keeps the backend simple and scalable but makes payloads larger and means the server trusts client-supplied report data.
+- **Risk-profile-specific analysis.** Three prompt branches give tailored output but must be maintained separately.
+- **Simulated progress steps.** The 13 visible steps advance on a timer (every 2 seconds) and are a UI illustration, not live node execution. The real `logs` array returned by the server is shown after completion. True streaming was left out to limit complexity.
+
+---
+
+## Known Limitations
+
+- No authentication, no rate limiting and no request-size limits on the API routes.
+- Validation is minimal: only `companyQuery` (research) and `message` (chat) are checked. `profile`, `provider` and `history` are not validated.
+- Error messages from the server are returned to the client as-is, and most failures return `500`.
+- A user-supplied Gemini key is stored in plain text in `localStorage` and sent in request bodies.
+- The chat route trusts `financialData` and `analysisText` sent by the client.
+- Provider fallback is triggered only by rate-limit errors, and the research workflow has no retry or backoff around Yahoo Finance or LLM calls.
+- Long research runs may hit serverless execution time limits on the hosting platform.
+- Reports live only in the browser (`localStorage`), with no server persistence.
+- No automated tests beyond the manual CLI script.
+- LLM output can be inaccurate. Recommendations are for demonstration only and are **not financial advice**.
+
+---
+
+## Example Runs
+
+> Run via: `npx tsx scripts/test-agent.ts "<company>" "<risk profile>"`
+>
+> **Replace the placeholders below with your own captured output or screenshots before submitting.**
+
+```
+[PASTE REAL OUTPUT HERE]
+```
+
+(Add one run each for Growth, Aggressive and Conservative profiles, and a screenshot of the dashboard.)
+
+---
+
+## What I Would Improve With More Time
+
+- Add schema validation (e.g. Zod) and more precise HTTP status codes (400, 401, 429, 502, 503).
+- Add authentication and per-user or per-IP rate limiting; remove the browser-stored key or restrict it.
+- Store reports server-side (database) and pass only an ID to the chat route.
+- Add retries with exponential backoff and caching for Yahoo Finance and LLM calls; broaden provider fallback.
+- Stream real node progress to the frontend (Server-Sent Events) instead of timed steps.
+- Add unit tests for each graph node and integration tests for both API routes.
+- Pull multiple news sources and de-duplicate stories before sentiment scoring.
+- Add richer fundamentals (analyst estimates, insider activity, short interest) and a side-by-side watchlist comparison.
+
+---
+
+## LLM Build Chat Transcript
+
+This project was built with an AI assistant. Transcripts are included in:
+
+```
+/transcripts/
+```
+
+(Add your exported chat logs here before zipping the project.)
+
+
+<!-- OLD README -->
+
+<!-- # AegisInvest AI — Investment Research Agent
 
 Visit  Deployed link for access
 
@@ -213,4 +452,4 @@ This project was built while chatting with an AI/LLM assistant throughout develo
 /transcripts/
 ```
 
-*(Add your exported chat logs here — e.g. as `.md` or `.txt` files — before zipping the project, so reviewers can see the build process and decision-making in your own session.)*
+*(Add your exported chat logs here — e.g. as `.md` or `.txt` files — before zipping the project, so reviewers can see the build process and decision-making in your own session.)* -->
