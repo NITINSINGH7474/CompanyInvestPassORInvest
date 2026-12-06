@@ -280,13 +280,13 @@ async function fetchNewsNode(state: typeof AgentStateAnnotation.State) {
     const searchResult = await yahooFinance.search(ticker, { newsCount: 5 });
     const news = searchResult.news || [];
     
-    if (news.length === 0) {
-      newsLogs.push("No recent news found for this ticker.");
-      return {
-        newsSentiment: { sentiment: "NEUTRAL", score: 0.5, articles: [] },
-        logs: newsLogs,
-      };
-    }
+  if (news.length === 0) {
+  newsLogs.push("No recent news found for this ticker.");
+  return {
+    newsSentiment: { overallSentiment: "NEUTRAL", sentimentScore: 0.5, articles: [] },
+    logs: newsLogs,
+  };
+}
  
     newsLogs.push(`Found ${news.length} news articles. Initiating sentiment analysis via LLM...`);
  

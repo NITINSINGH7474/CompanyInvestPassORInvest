@@ -28,17 +28,19 @@ export async function POST(request: Request) {
     // Invoke the LangGraph workflow
     const result = await agentGraph.invoke(graphInput);
 
-    return NextResponse.json({
-      ticker: result.ticker,
-      financialData: result.financialData,
-      newsSentiment: result.newsSentiment,
-      analysisText: result.analysisText,
-      decision: result.decision,
-      reasoning: result.reasoning,
-      confidenceScore: result.confidenceScore,
-      logs: result.logs,
-      provider: result.provider || provider, // Return the final provider used (in case fallback occurred)
-    });
+return NextResponse.json({
+  ticker: result.ticker,
+  financialData: result.financialData,
+  newsSentiment: result.newsSentiment,
+  analysisText: result.analysisText,
+  decision: result.decision,
+  reasoning: result.reasoning,
+  confidenceScore: result.confidenceScore,
+  targetPrice: result.targetPrice,   // <-- add this
+  logs: result.logs,
+  provider: result.provider || provider,
+});
+
   } catch (error: any) {
     console.error("Error in investment research API route:", error);
     return NextResponse.json(
