@@ -62,6 +62,42 @@ npx tsx scripts/test-agent.ts "Apple" "Growth"
 
 ---
 
+## Automated AWS EC2 Deployment (Terraform + Ansible)
+
+The `terraform/` and `ansible/` directories automate provisioning and configuring AegisInvest AI on an Ubuntu 22.04 AWS EC2 instance (`ap-south-1`, `t3.small`) behind Nginx and `systemd`:
+
+1. **Generate SSH key & configure AWS CLI** (from Ubuntu / WSL):
+   ```bash
+   aws configure
+   ssh-keygen -t rsa -b 4096 -f ~/.ssh/aegis-invest-key -N ""
+   chmod 400 ~/.ssh/aegis-invest-key
+   ```
+2. **Provision infrastructure with Terraform**:
+   ```bash
+   cd terraform
+   terraform init
+   terraform validate
+   terraform plan
+   terraform apply
+   ```
+3. **Configure & deploy with Ansible**:
+   Update `ansible/inventory.ini` with the `public_ip` output from Terraform, export your API key(s), and run:
+   ```bash
+   cd ../ansible
+   export GEMINI_API_KEY="your_gemini_api_key_here"
+   ansible aegis_servers -m ping
+   ansible-playbook playbook.yml --syntax-check
+   ansible-playbook playbook.yml
+   ```
+   Re-running `ansible-playbook playbook.yml` verifies idempotency (`changed=0`, `failed=0`).
+4. **Teardown when finished**:
+   ```bash
+   cd ../terraform
+   terraform destroy
+   ```
+
+---
+
 ## How It Works
 
 ### Tech stack
